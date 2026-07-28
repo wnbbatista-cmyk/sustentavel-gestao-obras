@@ -1,2 +1,11 @@
-data/uploads/*
-!data/uploads/.gitkeep
+# Dados gerados em produção: nunca versionar
+/data/*.json
+/data/uploads/*
+!/data/.gitkeep
+!/data/uploads/.gitkeep
+
+# Arquivos locais
+.env
+*.log
+.DS_Store
+Thumbs.db

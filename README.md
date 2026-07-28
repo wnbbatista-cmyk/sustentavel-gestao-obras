@@ -1,72 +1,89 @@
-# Sustentável — Gestão de Obras | MVP v0.2
+# Sustentável — Gestão de Obras | MVP v0.3
 
-Protótipo navegável e publicável do módulo enxuto de coordenação e supervisão de obras industriais.
+Protótipo operacional do módulo enxuto de coordenação e supervisão de obras industriais.
 
-## O que esta versão já faz
+## O que esta versão faz
 
-- Painel visual com identidade da Sustentável;
-- Seleção entre UFU, CIVAP, Extrema e PCN Suzano;
-- Telas de planejamento, RDO, restrições, qualidade, punch list e documentos;
-- Galeria específica para cada projeto;
-- Upload real de fotografias no servidor;
+- Dashboard geral com o status dos quatro projetos;
+- Ambiente específico para UFU, CIVAP, Extrema e PCN Suzano;
+- Cadastro real de RDO por projeto e data;
+- Banco central de RDOs com consulta, leitura, edição e exclusão;
+- Migração automática dos RDOs salvos na versão 0.2;
+- Galeria específica por projeto;
+- Upload real de fotografias para o servidor;
 - Compactação automática das imagens no navegador;
-- Persistência de RDOs e registros simples em arquivos JSON;
-- Dados preservados no diretório `data/`.
+- Registros simples de restrições, inspeções e punch list;
+- Persistência dos dados no diretório `data/`.
+
+## Armazenamento do RDO
+
+Os RDOs não são criados como um arquivo separado para cada dia. Todos são armazenados em:
+
+```text
+data/rdos.json
+```
+
+Cada RDO é um registro independente com:
+
+- número sequencial por projeto;
+- projeto;
+- data;
+- responsável;
+- efetivo e horas;
+- equipamentos;
+- atividades e quantidades;
+- segurança e qualidade;
+- ocorrências;
+- programação do próximo dia.
+
+No sistema, acesse **RDO → Banco de RDOs** para ler, filtrar, editar ou excluir os relatórios.
+
+## Outros dados
+
+```text
+data/photos.json      Índice das fotografias
+data/records.json     Restrições, inspeções, punch e registros gerais
+data/uploads/         Arquivos de imagem enviados
+```
+
+Esses arquivos são criados automaticamente e não são versionados pelo Git.
 
 ## Implantação no Ubuntu com Docker
 
-Na pasta do projeto, execute:
+Na pasta do projeto:
 
 ```bash
 docker compose up -d --build
 ```
 
-Acesse no navegador:
+Acesso local:
 
 ```text
 http://IP_DO_SERVIDOR:8088
 ```
 
-Teste local no próprio servidor:
+Teste:
 
 ```bash
 curl http://localhost:8088/api/health
 ```
 
-Para acompanhar os logs:
+Logs:
 
 ```bash
 docker compose logs -f
 ```
 
-Para atualizar após substituir os arquivos:
+## Backup
 
-```bash
-docker compose up -d --build
+Faça backup de toda a pasta:
+
+```text
+data/
 ```
 
-Para parar:
+O container pode ser reconstruído sem perder registros, desde que essa pasta seja preservada.
 
-```bash
-docker compose down
-```
+## Limitação atual
 
-## Porta do firewall
-
-Caso o UFW esteja ativo:
-
-```bash
-sudo ufw allow 8088/tcp
-```
-
-## Dados e fotografias
-
-- Fotografias: `data/uploads/`
-- Índice das fotografias: `data/photos.json`
-- RDOs e demais registros: `data/records.json`
-
-Faça backup da pasta `data/`. O container pode ser reconstruído sem perder os registros, desde que essa pasta seja mantida.
-
-## Limitação importante
-
-Esta versão ainda não possui login, permissões, criptografia de documentos nem banco de dados profissional. Ela pode ser usada em rede interna para demonstração e validação. Não deve ser publicada diretamente na internet antes da implantação de autenticação e HTTPS.
+O MVP ainda não possui login e banco SQL. Para testes controlados, o armazenamento JSON é suficiente. A próxima evolução estrutural será autenticação e migração para PostgreSQL.

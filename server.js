@@ -13,6 +13,7 @@ const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(__dirname, 'data
 const UPLOAD_DIR = path.join(DATA_DIR, 'uploads');
 const PHOTOS_FILE = path.join(DATA_DIR, 'photos.json');
 const RECORDS_FILE = path.join(DATA_DIR, 'records.json');
+const RDOS_FILE = path.join(DATA_DIR, 'rdos.json');
 const MAX_BODY_BYTES = 18 * 1024 * 1024;
 
 const MIME_TYPES = {
@@ -31,13 +32,14 @@ const MIME_TYPES = {
 
 async function ensureDataFiles() {
   await fsp.mkdir(UPLOAD_DIR, { recursive: true });
-  for (const file of [PHOTOS_FILE, RECORDS_FILE]) {
+  for (const file of [PHOTOS_FILE, RECORDS_FILE, RDOS_FILE]) {
     try {
       await fsp.access(file);
     } catch {
       await fsp.writeFile(file, '[]\n', 'utf8');
     }
   }
+  await migrateLegacyRdos();
 }
 
 async function readJson(file) {
@@ -55,6 +57,35 @@ async function writeJson(file, value) {
   const temp = `${file}.tmp`;
   await fsp.writeFile(temp, `${JSON.stringify(value, null, 2)}\n`, 'utf8');
   await fsp.rename(temp, file);
+}
+
+async function migrateLegacyRdos() {
+  const current = await readJson(RDOS_FILE);
+  if (current.length) return;
+
+  const records = await readJson(RECORDS_FILE);
+  const legacy = records.filter(item => item && item.type === 'rdo');
+  if (!legacy.length) return;
+
+  const counters = new Map();
+  const migrated = legacy.map(item => {
+    const projectId = cleanText(item.projectId, 60) || 'sem-projeto';
+    const next = (counters.get(projectId) || 0) + 1;
+    counters.set(projectId, next);
+    const payload = sanitizeRdoPayload(item.payload || {});
+    return {
+      id: item.id || crypto.randomUUID(),
+      number: `${projectId.toUpperCase()}-RDO-${String(next).padStart(4, '0')}`,
+      projectId,
+      ...payload,
+      createdAt: item.createdAt || new Date().toISOString(),
+      updatedAt: item.createdAt || new Date().toISOString(),
+      migratedFromRecords: true,
+    };
+  });
+
+  await writeJson(RDOS_FILE, migrated);
+  console.log(`${migrated.length} RDO(s) legado(s) migrado(s) para rdos.json.`);
 }
 
 function json(res, status, payload) {
@@ -121,9 +152,42 @@ function extensionFromMime(mime) {
   return '.jpg';
 }
 
+function sanitizeRdoPayload(body) {
+  return {
+    date: cleanText(body.date, 20),
+    weather: cleanText(body.weather, 80),
+    owner: cleanText(body.owner, 120),
+    shift: cleanText(body.shift, 60),
+    people: cleanText(body.people, 20),
+    hours: cleanText(body.hours, 20),
+    equipment: cleanText(body.equipment, 1500),
+    activities: cleanText(body.activities, 8000),
+    quantities: cleanText(body.quantities, 4000),
+    safety: cleanText(body.safety, 4000),
+    quality: cleanText(body.quality, 4000),
+    occurrences: cleanText(body.occurrences, 6000),
+    nextDay: cleanText(body.nextDay, 6000),
+  };
+}
+
+function nextRdoNumber(projectId, rdos) {
+  const prefix = `${projectId.toUpperCase()}-RDO-`;
+  const max = rdos.reduce((highest, item) => {
+    if (item.projectId !== projectId || !String(item.number || '').startsWith(prefix)) return highest;
+    const value = Number(String(item.number).slice(prefix.length));
+    return Number.isFinite(value) ? Math.max(highest, value) : highest;
+  }, 0);
+  return `${prefix}${String(max + 1).padStart(4, '0')}`;
+}
+
 async function handleApi(req, res, url) {
   if (req.method === 'GET' && url.pathname === '/api/health') {
-    return json(res, 200, { ok: true, service: 'Sustentável Gestão de Obras', version: '0.2.0' });
+    return json(res, 200, {
+      ok: true,
+      service: 'Sustentável Gestão de Obras',
+      version: '0.3.0',
+      storage: 'JSON persistente no servidor',
+    });
   }
 
   if (req.method === 'GET' && url.pathname === '/api/photos') {
@@ -141,6 +205,7 @@ async function handleApi(req, res, url) {
     const area = cleanText(body.area, 120);
     const category = cleanText(body.category, 80) || 'Registro de campo';
     const photoDate = cleanText(body.photoDate, 20);
+    const rdoId = cleanText(body.rdoId, 80);
     const originalName = safeFileName(body.originalName || 'foto.jpg');
     const dataUrl = String(body.dataUrl || '');
     const match = dataUrl.match(/^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/);
@@ -164,6 +229,7 @@ async function handleApi(req, res, url) {
     const item = {
       id,
       projectId,
+      rdoId,
       caption,
       area,
       category,
@@ -190,6 +256,82 @@ async function handleApi(req, res, url) {
     const diskPath = path.join(UPLOAD_DIR, path.basename(removed.url || ''));
     try { await fsp.unlink(diskPath); } catch {}
     return json(res, 200, { ok: true });
+  }
+
+  if (req.method === 'GET' && url.pathname === '/api/rdos') {
+    const project = cleanText(url.searchParams.get('project'), 60);
+    const date = cleanText(url.searchParams.get('date'), 20);
+    let rdos = await readJson(RDOS_FILE);
+    if (project) rdos = rdos.filter(item => item.projectId === project);
+    if (date) rdos = rdos.filter(item => item.date === date);
+    rdos.sort((a, b) => {
+      const dateCompare = String(b.date || '').localeCompare(String(a.date || ''));
+      return dateCompare || String(b.createdAt || '').localeCompare(String(a.createdAt || ''));
+    });
+    return json(res, 200, rdos);
+  }
+
+  const rdoRoute = url.pathname.match(/^\/api\/rdos\/([0-9a-f-]+)$/i);
+  if (req.method === 'GET' && rdoRoute) {
+    const rdos = await readJson(RDOS_FILE);
+    const item = rdos.find(row => row.id === rdoRoute[1]);
+    return item ? json(res, 200, item) : json(res, 404, { error: 'RDO não encontrado.' });
+  }
+
+  if (req.method === 'POST' && url.pathname === '/api/rdos') {
+    const body = await parseJsonBody(req);
+    const projectId = cleanText(body.projectId, 60);
+    const payload = sanitizeRdoPayload(body);
+    if (!projectId || !payload.date || !payload.activities) {
+      return json(res, 400, { error: 'Projeto, data e atividades executadas são obrigatórios.' });
+    }
+
+    const rdos = await readJson(RDOS_FILE);
+    const now = new Date().toISOString();
+    const item = {
+      id: crypto.randomUUID(),
+      number: nextRdoNumber(projectId, rdos),
+      projectId,
+      ...payload,
+      createdAt: now,
+      updatedAt: now,
+    };
+    rdos.push(item);
+    await writeJson(RDOS_FILE, rdos);
+    return json(res, 201, item);
+  }
+
+  if (req.method === 'PUT' && rdoRoute) {
+    const body = await parseJsonBody(req);
+    const projectId = cleanText(body.projectId, 60);
+    const payload = sanitizeRdoPayload(body);
+    if (!projectId || !payload.date || !payload.activities) {
+      return json(res, 400, { error: 'Projeto, data e atividades executadas são obrigatórios.' });
+    }
+
+    const rdos = await readJson(RDOS_FILE);
+    const index = rdos.findIndex(row => row.id === rdoRoute[1]);
+    if (index === -1) return json(res, 404, { error: 'RDO não encontrado.' });
+
+    const previous = rdos[index];
+    rdos[index] = {
+      ...previous,
+      number: previous.projectId === projectId ? previous.number : nextRdoNumber(projectId, rdos),
+      projectId,
+      ...payload,
+      updatedAt: new Date().toISOString(),
+    };
+    await writeJson(RDOS_FILE, rdos);
+    return json(res, 200, rdos[index]);
+  }
+
+  if (req.method === 'DELETE' && rdoRoute) {
+    const rdos = await readJson(RDOS_FILE);
+    const index = rdos.findIndex(row => row.id === rdoRoute[1]);
+    if (index === -1) return json(res, 404, { error: 'RDO não encontrado.' });
+    const [removed] = rdos.splice(index, 1);
+    await writeJson(RDOS_FILE, rdos);
+    return json(res, 200, { ok: true, removed });
   }
 
   if (req.method === 'GET' && url.pathname === '/api/records') {
@@ -298,7 +440,7 @@ async function requestHandler(req, res) {
 ensureDataFiles()
   .then(() => {
     http.createServer(requestHandler).listen(PORT, '0.0.0.0', () => {
-      console.log(`Sustentável Gestão de Obras disponível na porta ${PORT}`);
+      console.log(`Sustentável Gestão de Obras v0.3 disponível na porta ${PORT}`);
     });
   })
   .catch(error => {

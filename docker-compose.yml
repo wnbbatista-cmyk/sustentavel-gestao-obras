@@ -1,26 +1,17 @@
 name: sustentavel-gestao-obras
 
 services:
-  app:
+  sustentavel-obras:
     build:
       context: .
       dockerfile: Dockerfile
-
+    container_name: sustentavel-gestao-obras
     ports:
       - "8088:8080"
-
     environment:
       PORT: "8080"
       DATA_DIR: /app/data
-
     volumes:
       - ./data:/app/data
-
     restart: unless-stopped
-
-    networks:
-      - sustentavel-obras-network
-
-networks:
-  sustentavel-obras-network:
-    name: sustentavel-obras-network
+    init: true
